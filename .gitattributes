@@ -1,2 +1,58 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+--Mission 2: Build the Core Server and Client Skeleton (Transport & Network Layer)
+--Choose your stack: Java , Set up network binding , Establish basic connectivity , Multi-threading/Async Server:
+
+import java.io.*;
+import java.net.*;
+
+public class ChatServer {
+    public static int PORT = 5000; // Choose any open port on your laptop
+
+    public static void main(String[] args) {
+        System.out.println("Starting server on local network...");
+        try (ServerSocket serverSocket = new ServerSocket(PORT)) {
+            // Get the laptop's local IP address so phones know where to connect
+            InetAddress localHost = InetAddress.getLocalHost();
+            System.out.println("Server is running. Connect your mobile client to IP: " + localHost.getHostAddress() + " on port " + PORT);
+
+            while (true) {
+                // Wait for a client (phone) to connect
+                Socket clientSocket = serverSocket.accept();
+                System.out.println("New client connected from: " + clientSocket.getInetAddress());
+
+                // Handle this client in a separate thread (so multiple phones can connect)
+                new ClientHandler(clientSocket).start();
+            }
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+}
+
+// Helper class to handle each connected phone independently
+class ClientHandler extends Thread {
+    private Socket socket;
+
+    public ClientHandler(Socket socket) {
+        this.socket = socket;
+    }
+
+    public void run() {
+        try (
+            BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+            PrintWriter writer = new PrintWriter(socket.getOutputStream(), true)
+        ) {
+            writer.println("Connected to Java Chat Server successfully!");
+            
+            String incomingMessage;
+            // Read messages sent from the phone
+            while ((incomingMessage = reader.readLine()) != null) {
+                System.out.println("Received: " + incomingMessage);
+                // Echo the message back to confirm receipt
+                writer.println("Server ACK: " + incomingMessage);
+            }
+        } catch (IOException e) {
+            System.out.println("Client disconnected abruptly.");
+        }
+    }
+}
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------
