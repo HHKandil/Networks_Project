@@ -20,6 +20,7 @@ public class ChatServer {
     public static void main(String[] args) throws Exception {
         if (args.length > 0) PORT = Integer.parseInt(args[0]);
         if (args.length > 1) WS_PORT = Integer.parseInt(args[1]);
+        if (args.length > 2) STATS_PORT = Integer.parseInt(args[2]);
 
         ServerStats stats = new ServerStats();
         MessageRouter router = new MessageRouter(stats);
