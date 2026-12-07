@@ -1,0 +1,148 @@
+/* Midnight theme: deep purple background, white text, Arabic geometric pattern */
+:root {
+  --bg-1: #0b0618;
+  --bg-2: #1c0f3f;
+  --panel: rgba(255, 255, 255, 0.07);
+  --panel-line: rgba(255, 255, 255, 0.14);
+  --accent: #8b5cf6;
+  --accent-2: #5b2fd1;
+  --lavender: #cdb8ff;
+  --white: #ffffff;
+  --muted: rgba(255, 255, 255, 0.62);
+  /* Islamic eight-point star tile with corner diamonds */
+  --pattern: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80' viewBox='0 0 80 80' fill='none' stroke='%23cdb8ff' stroke-opacity='.14' stroke-width='1'%3E%3Cpolygon points='40.0,2.0 51.1,13.1 66.9,13.1 66.9,28.9 78.0,40.0 66.9,51.1 66.9,66.9 51.1,66.9 40.0,78.0 28.9,66.9 13.1,66.9 13.1,51.1 2.0,40.0 13.1,28.9 13.1,13.1 28.9,13.1'/%3E%3Ccircle cx='40' cy='40' r='9'/%3E%3Ccircle cx='40' cy='40' r='3'/%3E%3Cpath d='M0 -8L8 0L0 8L-8 0Z'/%3E%3Cpath d='M0 72L8 80L0 88L-8 80Z'/%3E%3Cpath d='M80 -8L88 0L80 8L72 0Z'/%3E%3Cpath d='M80 72L88 80L80 88L72 80Z'/%3E%3C/svg%3E");
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: -apple-system, "Segoe UI", sans-serif;
+  color: var(--white);
+  background-color: var(--bg-1);
+  background-image:
+    var(--pattern),
+    radial-gradient(1.5px 1.5px at 12% 18%, rgba(255,255,255,.85), transparent 60%),
+    radial-gradient(1px 1px at 78% 12%, rgba(255,255,255,.7), transparent 60%),
+    radial-gradient(1.5px 1.5px at 40% 55%, rgba(205,184,255,.8), transparent 60%),
+    radial-gradient(1px 1px at 88% 66%, rgba(255,255,255,.6), transparent 60%),
+    radial-gradient(1px 1px at 22% 82%, rgba(255,255,255,.7), transparent 60%),
+    radial-gradient(1.5px 1.5px at 62% 90%, rgba(205,184,255,.7), transparent 60%),
+    radial-gradient(120% 70% at 50% -10%, var(--bg-2), transparent 70%),
+    linear-gradient(180deg, var(--bg-1), #140a2c);
+  background-size: 80px 80px, auto, auto, auto, auto, auto, auto, auto, auto;
+  background-attachment: fixed;
+}
+
+/* Each screen fills the phone; dvh follows Safari's moving toolbar */
+.screen { display: flex; flex-direction: column; height: 100dvh; }
+.screen[hidden] { display: none; }
+.scroll { flex: 1; overflow-y: auto; margin: 0; padding: 14px; }
+
+/* ---------- Login ---------- */
+.center {
+  margin: auto; display: flex; flex-direction: column; align-items: stretch; gap: 14px;
+  width: 88%; max-width: 350px; padding: 24px 22px 26px;
+  background: rgba(14, 7, 32, 0.72); border: 1px solid var(--panel-line);
+  border-radius: 24px; backdrop-filter: blur(8px);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+.ornament { width: 64px; align-self: center; filter: drop-shadow(0 0 10px rgba(139, 92, 246, 0.9)); }
+.center h1 { margin: 0; text-align: center; letter-spacing: 1px; text-shadow: 0 0 22px rgba(139, 92, 246, 0.9); }
+.welcome { margin: -6px 0 0; text-align: center; font-size: 22px; color: var(--lavender); }
+.divider { height: 1px; margin: 2px 14%; background: linear-gradient(90deg, transparent, var(--lavender), transparent); }
+
+/* Username box: centered text and no border */
+#username { text-align: center; border: 0; background: rgba(255, 255, 255, 0.1); }
+#username:focus { border: 0; box-shadow: none; background: rgba(255, 255, 255, 0.17); }
+
+/* Gender tiles: the radio button is hidden, the whole tile is the button */
+.genders { display: flex; gap: 12px; }
+.tile { flex: 1; position: relative; cursor: pointer; }
+.tile input { position: absolute; opacity: 0; inset: 0; }
+.tile-body {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 6px;
+  border-radius: 16px; background: rgba(255, 255, 255, 0.07); border: 2px solid transparent;
+}
+.tile input:checked + .tile-body { background: rgba(139, 92, 246, 0.28); border-color: var(--lavender); box-shadow: 0 0 18px rgba(139, 92, 246, 0.55); }
+.tile input:focus-visible + .tile-body { border-color: var(--white); }
+
+/* ---------- Headers ---------- */
+/* three columns so the middle item is truly centered */
+header {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px;
+  padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+  background: rgba(11, 6, 24, 0.78); border-bottom: 1px solid var(--panel-line);
+  backdrop-filter: blur(10px);
+}
+header > :first-child { justify-self: start; }
+header > :last-child { justify-self: end; }
+header > strong { text-align: center; }
+#me-box { display: flex; align-items: center; gap: 8px; justify-self: center; }
+#me { font-size: 18px; }
+
+/* 16px or more stops iPhone from zooming in when typing */
+input, textarea, button { font: inherit; font-size: 16px; border-radius: 12px; padding: 11px 12px; }
+input, textarea { color: var(--white); background: rgba(255, 255, 255, 0.08); border: 1px solid var(--panel-line); outline: none; }
+input::placeholder, textarea::placeholder { color: var(--muted); }
+input:focus, textarea:focus { border-color: var(--lavender); box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.35); }
+button { color: var(--white); border: 0; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 4px 14px rgba(91, 47, 209, 0.5); }
+button:active { transform: scale(0.97); }
+header button { padding: 8px 14px; }
+
+/* ---------- Avatars ---------- */
+.avatar { display: inline-block; flex: none; width: var(--s); height: var(--s); border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 2px rgba(205, 184, 255, 0.55); }
+.avatar svg { display: block; width: 100%; height: 100%; }
+.bob { animation: bob 3.2s ease-in-out infinite; }
+.sway { animation: sway 4s ease-in-out infinite; transform-origin: 32px 8px; }
+.blink { animation: blink 4.5s infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.8px); } }
+@keyframes sway { 0%, 100% { transform: rotate(-1.5deg); } 50% { transform: rotate(1.5deg); } }
+@keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.08); } }
+@media (prefers-reduced-motion: reduce) { .bob, .sway, .blink { animation: none; } }
+
+/* ---------- User and group list ---------- */
+#chats { list-style: none; }
+#chats li {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  background: rgba(20, 10, 44, 0.78); border: 1px solid var(--panel-line);
+  padding: 11px 14px; margin-bottom: 10px; border-radius: 16px;
+}
+#chats li:active { background: rgba(139, 92, 246, 0.3); }
+.who { display: flex; align-items: center; gap: 12px; min-width: 0; font-size: 17px; }
+.status { color: var(--muted); font-size: 14px; white-space: nowrap; }
+.status::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #6b6485; }
+.status.online { color: var(--lavender); }
+.status.online::before { background: #b9ff9e; box-shadow: 0 0 8px #b9ff9e; }
+
+/* ---------- Message bubbles; pre-wrap keeps new lines and spaces as typed ---------- */
+#messages { display: flex; flex-direction: column; gap: 10px; }
+.bubble {
+  max-width: 80%; align-self: flex-start;
+  background: var(--white); color: #1c0f3f;
+  padding: 9px 13px; border-radius: 18px 18px 18px 4px;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.bubble.mine {
+  align-self: flex-end; color: var(--white);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  border-radius: 18px 18px 4px 18px;
+  box-shadow: 0 4px 14px rgba(91, 47, 209, 0.45);
+}
+.bubble small { display: block; color: #6b5a9c; font-size: 12px; }
+.bubble.mine small { color: rgba(255, 255, 255, 0.75); }
+
+#send-form {
+  display: flex; gap: 8px; padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+  background: rgba(11, 6, 24, 0.78); border-top: 1px solid var(--panel-line); backdrop-filter: blur(10px);
+}
+#text { flex: 1; resize: none; }
+
+/* ---------- New group screen ---------- */
+#group-form { display: flex; flex-direction: column; gap: 10px; }
+#group-name { width: 100%; }
+#members label { display: block; padding: 11px 0; border-bottom: 1px solid var(--panel-line); }
+#members input { accent-color: var(--accent); margin-right: 8px; }
+
+#login-error, #group-error { color: #ffb3c1; margin: 0; text-align: center; }
+#conn, #conn2 { color: var(--lavender); font-size: 14px; }
