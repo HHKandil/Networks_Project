@@ -4,7 +4,7 @@ Reviewed against:
 - `CSEN 503 - Project Description (Project).pdf` (V0): real-time client/server chat; local network; sockets; at least two application-layer protocols; demo, GitHub, 3-page design report, meaningful member contributions and oral defense.
 - `CSEN 503 — Project Grading Rubric (V1)` (uploaded as supporting text): exact live-demo tests, 34-point rubric, protocol/report checks, selected feature checks and repository criteria.
 
-Student 3's UI work is excluded as requested. UI-related rubric items are still noted as unverified because the server/protocol/database integration must eventually support the client.
+Student 3's UI files are included in this team ZIP and were inspected. UI runtime behavior still needs browser/device testing. This audit is based on the submitted snapshot; it does not certify a live phone demo.
 
 ## Summary
 

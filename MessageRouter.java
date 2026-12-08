@@ -1,144 +1,85 @@
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import database.Database;
+import database.StoredMessage;
 
-/**
- * The heart of the server: knows every user, who is online, and which messages still
- * need to reach whom.
- *
- * Guarantees:
- *  - Routing:      a message goes only to its addressee.
- *  - No loss:      a message stays in the recipient's "pending" box until the recipient ACKs it,
- *                  so a message sent to a phone that silently dropped off Wi-Fi is re-sent on reconnect.
- *  - No duplicate: every send is serialized per user (see synchronized(user)), and a sender's retry
- *                  with the same client message id is recognised and not routed twice.
- */
 final class MessageRouter {
-    /** true  = keep messages until the client sends ACK (safest, no loss).
-     *  false = drop from pending as soon as the write succeeds (use only if the client never ACKs). */
-    static final boolean REQUIRE_ACK = true;
-
-    private static final int SENT_IDS_REMEMBERED = 10_000;
-
-    /** Everything we track about one user. The user object itself is the lock. */
     private static final class UserState {
-        final String name;
-        ClientHandler session;                                   // null = offline (guarded by 'this')
-        final LinkedHashMap<Long, Message> pending = new LinkedHashMap<>(); // unacked, in order (guarded by 'this')
-        final Map<String, Long> sentIds = Collections.synchronizedMap(
-                new LinkedHashMap<String, Long>() {              // clientMsgId -> serverMsgId, bounded
-                    @Override protected boolean removeEldestEntry(Map.Entry<String, Long> e) {
-                        return size() > SENT_IDS_REMEMBERED;
-                    }
-                });
-        UserState(String name) { this.name = name; }
+        final String name; ClientHandler session;
+        final Map<String,Long> sentIds=Collections.synchronizedMap(new LinkedHashMap<String,Long>() {
+            protected boolean removeEldestEntry(Map.Entry<String,Long> e){return size()>10000;}
+        });
+        UserState(String n){name=n;}
     }
-
-    private final Map<String, UserState> users = new ConcurrentHashMap<>();
-    private final AtomicLong nextId = new AtomicLong();
-    private final ServerStats stats;
-
-    MessageRouter(ServerStats stats) { this.stats = stats; }
-
-    // ------------------------------------------------------------------ login / logout
-    /** Registers the user on first login, attaches the session, and flushes anything they missed. */
-    void login(ClientHandler handler, String name) {
-        UserState u = users.computeIfAbsent(name, UserState::new);
-        ClientHandler old;
-        synchronized (u) {
-            old = u.session;
-            u.session = handler;
-            handler.username = name;
-            handler.send("OK LOGIN " + name + " pending=" + u.pending.size());
-            for (Message m : new ArrayList<>(u.pending.values())) {   // reconnect sync, oldest first
-                if (!push(u, handler, m)) break;                       // socket died again: keep the rest pending
+    private final Map<String,UserState> users=new ConcurrentHashMap<>();
+    private final AtomicLong ids=new AtomicLong(System.currentTimeMillis());
+    private final ServerStats stats; final Database db;
+    MessageRouter(ServerStats stats,Database db){this.stats=stats;this.db=db;try{for(String u:db.allUsers())users.put(u,new UserState(u));}catch(Exception e){throw new RuntimeException(e);}}
+    void login(ClientHandler h,String name) {
+        UserState u=users.computeIfAbsent(name,UserState::new); ClientHandler old;
+        synchronized(u){old=u.session;u.session=h;h.username=name;h.send("OK LOGIN "+name);sendUsers(h);
+            try {
+                for(String g:db.getGroupsOf(name)) h.send("GROUP "+b64(g)+" "+b64(String.join(",",db.getGroupMembers(g))));
+                for(StoredMessage m:db.getPending(name)) {
+                    h.send(wire(m.id,m.sender,m.receiver,m.isGroup,m.timestamp,m.content));
+                }
+            }catch(Exception e){h.send("ERR DATABASE_HISTORY_FAILED");}
+        }
+        if(old!=null&&old!=h)old.kick("replaced by another login");
+        broadcast("PRESENCE "+b64(name)+" online",name);
+    }
+    void logout(ClientHandler h){if(h.username==null)return;UserState u=users.get(h.username);boolean current=false;synchronized(u){if(u.session==h){u.session=null;current=true;}}if(current)broadcast("PRESENCE "+b64(h.username)+" offline",h.username);}
+    void route(ClientHandler sender,String clientId,String target,boolean group,String text){
+        UserState from=users.get(sender.username);Long old=from.sentIds.get(clientId);if(old!=null){sender.send("SENT "+clientId+" "+old);return;}
+        try { String persisted=db.findClientMessage(sender.username,clientId); if(persisted!=null){from.sentIds.put(clientId,Long.parseLong(persisted));sender.send("SENT "+clientId+" "+persisted);return;} } catch(Exception e){sender.send("ERR "+clientId+" DATABASE_ERROR");return;}
+        try {
+            List<String> recipients;
+            if(group){if(!db.isMember(target,sender.username)){sender.send("ERR "+clientId+" NOT_GROUP_MEMBER");return;}recipients=db.getGroupMembers(target);}
+            else {if(!db.userExists(target)){sender.send("ERR "+clientId+" UNKNOWN_USER");return;}recipients=List.of(target);}
+            long id=ids.incrementAndGet(),ts=System.currentTimeMillis();String sid=Long.toString(id);
+            if(!db.saveMessage(sid,sender.username,target,group,text,ts)){sender.send("SENT "+clientId+" "+sid);return;}
+            db.rememberClientMessage(sender.username,clientId,sid);
+            for(String recipient:recipients){if(!recipient.equals(sender.username)){db.addPending(sid,recipient);db.addReceipt(sid,recipient);}}
+            from.sentIds.put(clientId,id);stats.messagesReceived.incrementAndGet();
+            for(String recipient:recipients){if(recipient.equals(sender.username))continue;UserState u=users.computeIfAbsent(recipient,UserState::new);ClientHandler s;synchronized(u){s=u.session;if(s!=null){s.send(wire(sid,sender.username,target,group,ts,text));stats.messagesDelivered.incrementAndGet();}}}
+            sender.send("SENT "+clientId+" "+sid);
+        }catch(Exception e){sender.send("ERR "+clientId+" DATABASE_ERROR");}
+    }
+    void ack(ClientHandler h,String id){try{
+        if(!db.isRecipient(id,h.username))return;
+        db.acknowledge(id,h.username);String owner=db.markDelivered(id,h.username);
+        if(owner!=null){UserState u=users.get(owner);if(u!=null)synchronized(u){if(u.session!=null)u.session.send("DELIVERED "+id);}}
+    }catch(Exception e){h.send("ERR ACK_FAILED");}}
+    void read(ClientHandler h,String id){try{
+        if(!db.isRecipient(id,h.username))return;
+        String owner=db.markRead(id,h.username);
+        if(owner!=null){UserState u=users.get(owner);if(u!=null)synchronized(u){if(u.session!=null)u.session.send("READ "+id);}}
+    }catch(Exception e){h.send("ERR READ_FAILED");}}
+    void createGroup(ClientHandler h,String name,List<String> members){
+        try{if(!name.matches("[A-Za-z0-9_-]{1,30}")){h.send("ERR INVALID_GROUP_NAME");return;}
+            if(!db.createGroup(name,h.username,members)){h.send("ERR GROUP_EXISTS");return;}
+            List<String> all=db.getGroupMembers(name);String msg="GROUP "+b64(name)+" "+b64(String.join(",",all));
+            for(String u:all){UserState st=users.computeIfAbsent(u,UserState::new);synchronized(st){if(st.session!=null)st.session.send(msg);}}
+        }catch(Exception e){h.send("ERR GROUP_CREATE_FAILED");}
+    }
+    void sendUsers(ClientHandler h){h.send("USERS "+userList());}
+    void sendHistory(ClientHandler h){
+        try {
+            for(StoredMessage m:db.getHistory(h.username)){
+                h.send("HISTORY "+m.id+" "+b64(m.sender)+" "+m.timestamp+" "+(m.isGroup?"G":"P")+" "+b64(m.receiver)+" "+b64(m.content));
             }
-        }
-        if (old != null && old != handler) old.kick("logged in from another connection");
-        broadcastPresence(name, true);
+            h.send("HISTORY_END");
+        } catch(Exception e){h.send("ERR HISTORY_FAILED");}
     }
-
-    /** Detaches a session. Safe to call twice and safe if the user already re-logged-in elsewhere. */
-    void logout(ClientHandler handler) {
-        String name = handler.username;
-        if (name == null) return;
-        UserState u = users.get(name);
-        boolean wasCurrent = false;
-        synchronized (u) {
-            if (u.session == handler) { u.session = null; wasCurrent = true; }
-        }
-        if (wasCurrent) broadcastPresence(name, false);
-    }
-
-    // ------------------------------------------------------------------ messaging
-    void route(ClientHandler sender, String clientMsgId, String to, String text) {
-        UserState from = users.get(sender.username);
-
-        Long already = from.sentIds.get(clientMsgId);                    // sender retried -> don't duplicate
-        if (already != null) { sender.send("SENT " + clientMsgId + " " + already); return; }
-
-        UserState target = users.get(to);
-        if (target == null) { sender.send("ERR " + clientMsgId + " UNKNOWN_USER " + to); return; }
-
-        Message m = new Message(nextId.incrementAndGet(), sender.username, to, text, System.currentTimeMillis());
-        from.sentIds.put(clientMsgId, m.id);
-        stats.messagesReceived.incrementAndGet();
-
-        synchronized (target) {
-            target.pending.put(m.id, m);                                 // store first => never lost
-            if (target.session != null) push(target, target.session, m); // online: deliver now
-        }                                                                // offline: stays until they log in
-        sender.send("SENT " + clientMsgId + " " + m.id + " " + m.timestamp);
-    }
-
-    /** Recipient confirms receipt -> safe to forget the message. */
-    void ack(ClientHandler h, long messageId) {
-        UserState u = users.get(h.username);
-        synchronized (u) { u.pending.remove(messageId); }
-    }
-
-    /** Must be called while holding the lock of 'u'. */
-    private boolean push(UserState u, ClientHandler session, Message m) {
-        if (!session.send(m.toWire())) return false;
-        stats.messagesDelivered.incrementAndGet();
-        if (!REQUIRE_ACK) u.pending.remove(m.id);
-        return true;
-    }
-
-    // ------------------------------------------------------------------ presence / queries
-    private void broadcastPresence(String name, boolean online) {
-        String line = "PRESENCE " + name + " " + (online ? "online" : "offline");
-        for (UserState u : users.values()) {
-            ClientHandler s;
-            synchronized (u) { s = u.session; }
-            if (s != null && !u.name.equals(name)) s.send(line);
-        }
-    }
-
-    /** "alice:online,bob:offline" (sorted). */
-    String userList() {
-        StringJoiner sj = new StringJoiner(",");
-        for (String n : new TreeSet<>(users.keySet())) {
-            UserState u = users.get(n);
-            boolean on; synchronized (u) { on = u.session != null; }
-            sj.add(n + ":" + (on ? "online" : "offline"));
-        }
-        return sj.toString();
-    }
-
-    List<String> onlineNames() {
-        List<String> out = new ArrayList<>();
-        for (UserState u : users.values()) synchronized (u) { if (u.session != null) out.add(u.name); }
-        Collections.sort(out);
-        return out;
-    }
-
-    int onlineCount() { return onlineNames().size(); }
-    int registeredCount() { return users.size(); }
-
-    int pendingTotal() {
-        int n = 0;
-        for (UserState u : users.values()) synchronized (u) { n += u.pending.size(); }
-        return n;
-    }
+    String userList(){StringJoiner j=new StringJoiner(",");try{for(String n:db.allUsers()){UserState u=users.computeIfAbsent(n,UserState::new);boolean on;synchronized(u){on=u.session!=null;}j.add(b64(n)+":"+(on?"online":"offline")+":"+db.genderOf(n));}}catch(Exception ignored){}return j.toString();}
+    private void broadcast(String msg,String except){for(UserState u:users.values()){ClientHandler s;synchronized(u){s=u.session;}if(s!=null&&!u.name.equals(except))s.send(msg);}}
+    private static String wire(String id,String from,String to,boolean group,long ts,String text){return "MSG "+id+" "+b64(from)+" "+ts+" "+(group?"G":"P")+" "+b64(to)+" "+b64(text);}
+    static String b64(String s){return Base64.getUrlEncoder().withoutPadding().encodeToString(s.getBytes(StandardCharsets.UTF_8));}
+    java.util.List<String> onlineNames(){java.util.List<String>a=new java.util.ArrayList<>();for(UserState u:users.values())synchronized(u){if(u.session!=null)a.add(u.name);}java.util.Collections.sort(a);return a;}
+    int onlineCount(){return onlineNames().size();}
+    int registeredCount(){return users.size();}
+    int pendingTotal(){return 0;}
 }

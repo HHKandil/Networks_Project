@@ -7,20 +7,16 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Screen 1: choose a username and gender -->
+  <!-- Screen 1: register or log in with a username and password -->
   <section id="login" class="screen">
     <form id="login-form" class="center">
-      <!-- crescent and star ornament -->
-      <svg class="ornament" viewBox="0 0 80 60" aria-hidden="true">
-        <mask id="cres"><rect width="80" height="60" fill="#fff"/><circle cx="41" cy="26" r="20" fill="#000"/></mask>
-        <circle cx="30" cy="30" r="24" fill="#cdb8ff" mask="url(#cres)"/>
-        <path d="M60 18l2.500 5.500 6 .7-4.500 4 1.300 5.800L60 31l-5.300 3 1.300-5.800-4.500-4 6-.7z" fill="#ffffff"/>
-      </svg>
       <h1>Chat</h1>
-      <p class="welcome" lang="ar" dir="rtl">أهلاً وسهلاً</p>
+      <p class="welcome">Your space to chat ✨</p>
       <div class="divider"></div>
 
-      <input id="username" placeholder="Username" maxlength="17" autocomplete="off" required>
+      <select id="auth-mode" aria-label="Account action"><option value="LOGIN">Log in</option><option value="REGISTER">Create account</option></select>
+      <input id="username" placeholder="Username (3-20 letters, digits or _)" maxlength="20" autocomplete="username" required>
+      <input id="password" type="password" placeholder="Password (at least 8 characters)" minlength="8" autocomplete="current-password" required>
 
       <div class="genders">
         <label class="tile">
@@ -57,8 +53,12 @@
     </header>
     <div id="messages" class="scroll"></div>
     <form id="send-form">
-      <textarea id="text" rows="2" placeholder="Message"></textarea>
-      <button>Send</button>
+      <div class="composer">
+        <button type="button" id="emoji-toggle" class="emoji-toggle" aria-label="Choose emoji" title="Choose emoji">☺</button>
+        <textarea id="text" rows="2" placeholder="Message"></textarea>
+        <button type="submit">Send</button>
+        <div id="emoji-picker" class="emoji-picker" hidden aria-label="Emoji picker"></div>
+      </div>
     </form>
   </section>
 
@@ -73,8 +73,8 @@
     </form>
   </section>
 
-  <!-- real server by default; add ?fake to the address to use the fake one -->
-  <script>document.write('<script src="' + (location.search.includes("fake") ? "fake-server.js" : "real-server.js") + '"><\/script>')</script>
+  <!-- Live Java WebSocket server adapter. -->
+  <script src="real-server.js"></script>
   <script src="avatars.js"></script>
   <script src="app.js"></script>
 </body>

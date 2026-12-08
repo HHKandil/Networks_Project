@@ -23,7 +23,8 @@ public class ChatServer {
         if (args.length > 2) STATS_PORT = Integer.parseInt(args[2]);
 
         ServerStats stats = new ServerStats();
-        MessageRouter router = new MessageRouter(stats);
+        database.Database database = new database.Database("chat.db");
+        MessageRouter router = new MessageRouter(stats, database);
 
         System.out.println("Starting server on local network...");
         listen("TCP", PORT, TcpConnection::new, router, stats);

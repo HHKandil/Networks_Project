@@ -8,6 +8,7 @@ const groups = new Map();   // group name -> member names
 const logs = new Map();     // chat key -> messages (a separate log per chat)
 const unread = new Map();   // chat key -> count
 const byId = new Map();     // message id -> message (blocks duplicates)
+const receiptByServerId = new Map(); // receipts can arrive just before the sender's SENT response
 let openChat = null;        // "user:Name", "group:Name" or null
 
 // Show one screen and hide the others
@@ -46,7 +47,7 @@ function renderMessages() {
   for (const m of logs.get(openChat) || []) {
     const mine = m.from === me;
     const bubble = el('div', m.text, mine ? 'bubble mine' : 'bubble');
-    if (mine) bubble.append(el('small', m.sent ? 'Sent' : 'Sending...'));
+    if (mine) { const mark = m.status === 'read' ? '✓✓' : m.status === 'delivered' ? '✓✓' : m.sent ? '✓' : '◷'; const label = m.status === 'read' ? 'Read' : m.status === 'delivered' ? 'Delivered' : m.sent ? 'Sent' : 'Sending…'; bubble.append(el('small', `${label} ${mark}`, `receipt ${m.status || 'sent'}`)); }
     else if (openChat.startsWith('group:')) bubble.prepend(el('small', m.from));
     box.append(bubble);
   }
@@ -59,6 +60,8 @@ function open(key) {
   $('chat-title').textContent = key.slice(key.indexOf(':') + 1);
   show('chat');
   renderMessages();
+  // Opening a conversation marks incoming messages as read.
+  for (const m of logs.get(key) || []) if (m.from !== me && m.serverId) server.markRead(m.serverId);
 }
 
 // Store a message once, in the log of its own chat
@@ -68,7 +71,7 @@ function addMessage(message) {
   if (!logs.has(message.chat)) logs.set(message.chat, []);
   logs.get(message.chat).push(message);
 
-  if (message.chat === openChat) renderMessages();
+  if (message.chat === openChat) { renderMessages(); if (message.from !== me && message.serverId) server.markRead(message.serverId); }
   else if (message.from !== me) {
     unread.set(message.chat, (unread.get(message.chat) || 0) + 1);
     renderList();
@@ -80,6 +83,8 @@ function onEvent(event) {
   if (event.type === 'users') { users = event.users; renderList(); }
   if (event.type === 'group') { groups.set(event.name, event.members); renderList(); }
   if (event.type === 'message') addMessage(event);
+  if (event.type === 'receipt') { receiptByServerId.set(event.id, event.status); for (const list of logs.values()) for (const m of list) if (m.serverId === event.id || m.id === event.id) m.status = event.status; if (openChat) renderMessages(); }
+  if (event.type === 'authOk') { $('me').textContent = me; $('me-avatar').replaceChildren(avatar(myGender, 34)); show('home'); $('new-group').style.visibility = 'visible'; }
   if (event.type === 'status') {
     $('conn').textContent = event.online ? '' : 'Reconnecting...';
     $('conn2').textContent = event.online ? '' : 'Reconnecting...';
@@ -90,7 +95,7 @@ function onEvent(event) {
   }
   if (event.type === 'failed') alert(event.text);
   if (event.type === 'ack' && byId.has(event.id)) {
-    byId.get(event.id).sent = true;
+    byId.get(event.id).sent = true; byId.get(event.id).serverId = event.serverId; byId.get(event.id).status = receiptByServerId.get(event.serverId) || 'sent';
     if (byId.get(event.id).chat === openChat) renderMessages();
   }
 }
@@ -98,14 +103,11 @@ function onEvent(event) {
 $('login-form').onsubmit = (e) => {
   e.preventDefault();
   me = $('username').value.trim();
+  const password = $('password').value;
   myGender = document.querySelector('input[name=gender]:checked').value;
-  if (!me) return;
-  $('me').textContent = me;
-  $('me-avatar').replaceChildren(avatar(myGender, 34));
-  $('login-error').textContent = '';
-  show('home');
-  $('new-group').style.visibility = server.supportsGroups ? 'visible' : 'hidden';   // hidden until the server has groups
-  server.connect(me, myGender, onEvent);
+  if (!me || password.length < 8) return;
+  $('login-error').textContent = 'Connecting...';
+  server.connect(me, password, myGender, $('auth-mode').value, onEvent);
 };
 
 $('send-form').onsubmit = (e) => {
@@ -114,7 +116,7 @@ $('send-form').onsubmit = (e) => {
   if (!text.trim()) return;
   // randomUUID() is unavailable on plain http, so build the id ourselves
   const id = `${me}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const message = { id, chat: openChat, from: me, text, sent: false };
+  const message = { id, chat: openChat, from: me, text, sent: false, status: 'sending' };
   addMessage(message);
   server.send({ id, chat: message.chat, text });
   $('text').value = '';
@@ -149,3 +151,11 @@ $('group-form').onsubmit = (e) => {
   server.createGroup(name, members);
   show('home');
 };
+
+
+// Compact emoji picker works on laptops and phones; keyboard shortcut opens it on desktop.
+const emojiSet = ['😀','😂','🥹','😍','🥳','😎','🤔','🙃','😭','🤍','❤️','💜','✨','🔥','🎉','👏','👍','🙏','💯','☕','🌸','🫶','😴','🤝'];
+const picker = $('emoji-picker');
+for (const emoji of emojiSet) { const b = el('button', emoji, 'emoji-choice'); b.type='button'; b.onclick=()=>{ const t=$('text'); const a=t.selectionStart, z=t.selectionEnd; t.value=t.value.slice(0,a)+emoji+t.value.slice(z); t.focus(); t.selectionStart=t.selectionEnd=a+emoji.length; picker.hidden=true; }; picker.append(b); }
+$('emoji-toggle').onclick=()=>{picker.hidden=!picker.hidden;};
+document.addEventListener('keydown', e=>{ if ((e.ctrlKey || e.metaKey) && e.key==='e' && !$('chat').hidden) { e.preventDefault(); picker.hidden=!picker.hidden; } if (e.key==='Escape') picker.hidden=true; });

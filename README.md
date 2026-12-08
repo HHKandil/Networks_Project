@@ -1,99 +1,152 @@
 # CSEN 503 — Real-Time Client–Server Messaging System
 
-**Current snapshot:** server/network foundation + protocol codec module + standalone SQLite module.  The browser chat UI is intentionally not included in this ZIP (Student 3's part).
+This is the team's **integration-oriented working build** based on the files supplied by all four students. It adds working account registration/login, SQLite persistence, private messages, group creation/delivery, history loading, offline pending delivery, and a browser UI connection.
 
-> Important: the root Java server currently uses its own line-command protocol over raw TCP and WebSocket. The JSON/custom-binary codecs under `src/main/java/protocol` and `web/protocol.js` are currently a separate module and are **not wired into `ChatServer` / `ClientHandler` / `MessageRouter`.
-> The SQLite implementation under `server/database` is also a standalone module and is **not used by the live server**. See `REVIEW_AND_RUBRIC_STATUS.md` for the detailed audit and remaining work.
+## Important status / honest limitations
+- The live Java server and browser currently use the team's line-command application protocol over raw TCP and WebSocket text frames. Student 2's JSON and custom-binary codecs remain separately tested modules; they are **not yet wired into the live server/client path**. Do not claim that JSON and custom binary are live protocols in the demo yet.
+- WebSocket is implemented manually. Test with the supplied browser and do not claim full RFC 6455 conformance without protocol-compliance testing.
+- Passwords are PBKDF2-HMAC-SHA256 hashed with a random per-account salt (120,000 iterations). The demo uses plain `ws://` on a trusted local network, not TLS. Do not use real/reused passwords or expose this server to the public internet.
+- The server currently uses one SQLite connection with synchronized database methods. This is suitable for a student demo, not a production deployment.
+- The app loads saved chat history on login and pending messages are replayed until the recipient ACKs them. Group membership is fixed at creation; there is no remove-member/admin interface.
+- Gender is stored as a profile display attribute and is not part of authentication.
+- The team must still run the complete multi-phone tests and finish the three-page design document/oral defense.
+
+## Team ownership
+- **Student 1 — Server & Networking:** `ChatServer.java`, `ClientHandler.java`, `Connection.java`, `TcpConnection.java`, `WebSocketConnection.java`, `MessageRouter.java`, `ServerStats.java`, `StatsHttpServer.java`.
+- **Student 2 — Messages & Protocols:** `src/main/java/protocol/` and `web/protocol.js`, plus tests and protocol documentation. Current live command wire format is base64url-framed text; JSON/custom-binary codec integration remains a required follow-up.
+- **Student 3 — Frontend/UI:** `index.html`, `style.css`, `app.js`, `real-server.js`, `avatars.js`.
+- **Student 4 — Database:** `server/database/Database.java`, `StoredMessage.java`, `DatabaseTest.java`, and `lib/sqlite-jdbc-3.41.2.2.jar`.
 
 ## Requirements
+- JDK 17+ (JDK 21 recommended)
+- Maven 3.9+ for Student 2 Java protocol tests
+- Node.js 18+ for JavaScript codec tests
+- Python 3 for hosting static UI files
+- SQLite JDBC driver is included in `lib/`
 
-- Java 17 or newer (tested with Java 21)
-- Node.js 18+ only if running the JavaScript protocol tests
-- SQLite JDBC JAR is included for the standalone database test
-- Maven is needed to run the full Maven protocol test suite, including `JsonProtocol` tests (Gson and JUnit dependencies are declared in `pom.xml`)
+## 1. Easiest way to start (Windows — no Visual Studio required)
 
-## Run the current server (Student 1 foundation)
+Double-click `START_CHAT.bat` in this project folder. It compiles the server and opens two separate Command Prompt windows: one for the Java server and one for the website. Keep both windows open while people use the chat. You may close Visual Studio after they have started; Visual Studio is not required to host the app. If you close either service window, that part of the website stops working.
 
-From the repository root in Windows PowerShell or a terminal:
+- Laptop: `http://localhost:8000`
+- Phone on the same Wi-Fi: `http://YOUR_LAPTOP_WIFI_IP:8000` (use the Wi-Fi IPv4 address printed by the Java server, not a VirtualBox address)
+- Stats: `http://localhost:8080`
 
+For phone access, allow Java and Python through Windows Firewall on a **Private network** if Windows asks. The laptop and phones must be on the same Wi-Fi. This launcher is for a local demo; it does not publish the website to the public internet and it stops when the laptop is shut down or asleep.
+
+## 2. Run the complete server manually (Windows PowerShell)
+Open a terminal in the project root (the folder containing `ChatServer.java`).
+
+Compile:
 ```powershell
-javac -d out ChatServer.java ClientHandler.java Connection.java Message.java MessageRouter.java ServerStats.java StatsHttpServer.java TcpConnection.java TestClient.java WebSocketConnection.java
-java -cp out ChatServer
+New-Item -ItemType Directory -Force out | Out-Null
+javac -encoding UTF-8 -cp "lib/sqlite-jdbc-3.41.2.2.jar" -d out ChatServer.java ClientHandler.java Connection.java Message.java MessageRouter.java ServerStats.java StatsHttpServer.java TcpConnection.java TestClient.java WebSocketConnection.java server/database/Database.java server/database/StoredMessage.java
+```
+
+Start:
+```powershell
+java -cp "out;lib/sqlite-jdbc-3.41.2.2.jar" ChatServer
 ```
 
 Default ports:
+- TCP: `5000`
+- WebSocket: `5001`
+- Statistics dashboard: `8080`
 
-- `5000` — custom line-based commands over raw TCP (console/test clients)
-- `5001` — WebSocket carrying the same command syntax (browser clients can connect here, but a complete chat UI is not in this snapshot)
-- `8080` (or optional third command-line argument) — HTTP live statistics dashboard and `/stats` JSON endpoint
+The server prints LAN IP addresses. Allow Java through Windows Firewall on a private network if phones cannot connect.
 
-The server prints the laptop's local IPv4 addresses. Connect client devices to the same Wi-Fi/hotspot and use the correct LAN IP, not `localhost`. Allow Java through Windows Firewall for ports 5000, 5001 and 8080. Verify the hotspot does not enable client isolation.
-
-Console TCP test client:
-
+## 3. Run the browser UI
+Open a second terminal in the project root:
 ```powershell
-java -cp out TestClient <LAPTOP_LAN_IP>
+python -m http.server 8000
 ```
+On the laptop open `http://localhost:8000`. On phones on the same Wi-Fi open `http://LAPTOP_LAN_IP:8000`. Replace `LAPTOP_LAN_IP` with the address printed by the Java server. The browser connects to `ws://LAPTOP_LAN_IP:5001`.
 
-Commands:
+## 4. Register and log in
+- Choose **Create account** for a new account.
+- Username: 3–20 letters, digits or underscores.
+- Password: 8–128 characters, no spaces (demo limitation).
+- Select a gender tile and press Join.
+- Next time choose **Log in** and enter the same username/password.
+- Wrong password should show `INVALID_USERNAME_OR_PASSWORD`.
+- Registration rejects an existing username.
 
-```text
-LOGIN alice
-LOGIN bob
-MSG client-message-001 bob Hello Bob
-LIST
-PING
-ACK <server-message-id>
-LOGOUT
-```
+Use test-only passwords, not personal passwords.
 
-The message text in this line protocol cannot safely contain actual newline characters; the current handler normalizes CR/LF to spaces. This does not meet the rubric's multi-line exact-text test yet. Literal backslash+n and backslash+t are ordinary characters.
+## 5. Private-message test
+1. Open the UI on two devices or two browser windows.
+2. Register `alice01` and `bob001` with different test passwords.
+3. Confirm each appears in the other's user list.
+4. Open the other user and send a message.
+5. Test Arabic, emoji, punctuation, and a message with an actual line break.
+6. Confirm only the intended recipient receives it.
+7. Confirm sender sees the Sent status.
 
-## Run the standalone database test (Student 4 module)
+The browser adapter encodes the message body as Base64URL before sending, so spaces/newlines do not split the command.
 
+## 6. Group-chat test
+1. Keep at least three accounts registered and online.
+2. From one account choose **New group**.
+3. Enter a unique group name and select at least two other users.
+4. Create the group. All members should see it in their chat list.
+5. Send a group message.
+6. Confirm all other group members receive it and a non-member does not.
+7. Restart the server and log in again; the group should still appear.
+
+## 7. Persistence / reconnect test
+1. Have Alice send Bob a private message.
+2. Before Bob receives/ACKs it, disconnect Bob or close his browser.
+3. Restart the Java server (the SQLite file `chat.db` remains in the project root).
+4. Log Bob back in. The pending message should be replayed.
+5. Refresh the browser and log in again; previous conversation messages should load from `HISTORY`.
+6. Send the same client message ID again only in a controlled test; the server stores the sender/client-ID mapping in SQLite to avoid creating a second message after server restart.
+
+Do not delete `chat.db` between persistence tests. To reset the demo completely, stop the server and delete `chat.db`.
+
+## 8. Run the supplied checks
 ```powershell
-javac -cp lib/sqlite-jdbc-3.41.2.2.jar -d out-db server/database/Database.java server/database/StoredMessage.java server/database/DatabaseTest.java
-java -cp "out-db;lib/sqlite-jdbc-3.41.2.2.jar" database.DatabaseTest
+.\test-local.ps1
+```
+This runs Student 2 Maven tests, JavaScript protocol tests, compiles the live server and runs Student 4's database test. If PowerShell blocks the script, use:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\test-local.ps1
 ```
 
-In PowerShell, use the correct classpath separator for Windows (`;`). The test creates and deletes a temporary `test.db` file. The database class provides user, message, history and group-table operations, but is not integrated into the live server yet.
-
-## Run JavaScript codec tests (Student 2 module)
-
-```bash
+Student 2 Java/JavaScript binary interoperability:
+```powershell
+mvn -q test-compile exec:java "-Dexec.mainClass=protocol.ProtocolInteropTool" "-Dexec.args=write" "-Dexec.classpathScope=test"
 node web/protocol-test.cjs
+mvn -q test-compile exec:java "-Dexec.mainClass=protocol.ProtocolInteropTool" "-Dexec.args=read" "-Dexec.classpathScope=test"
 ```
 
-## Run Maven protocol tests
+## 9. Remaining work before claiming full evaluation compliance
+1. Integrate Student 2 JSON and custom-binary codecs into the live server/client communication path (or agree with the instructor that the TCP command protocol and WebSocket command protocol satisfy the two-protocol requirement; verify the wording first).
+2. Add an automated WebSocket protocol-conformance test and test abrupt disconnects with several simultaneous phones.
+3. Verify exactly-once behavior under simultaneous duplicate sends and server restart.
+4. Add UI feedback for all group/account errors and test on actual phone browsers.
+5. Confirm the selected features and metric definitions with the TA; collect latency, protocol comparison and scalability evidence if these are in your evaluation sheet.
+6. Keep meaningful commits from all four students, the final three-page design document, and oral-defense preparation.
 
-From repository root, with Maven installed:
+## Wire commands used by the current live server
+- `REGISTER username password gender`
+- `LOGIN username password`
+- `LIST`
+- `HISTORY`
+- `MSG clientMessageId recipient base64urlText`
+- `MSG clientMessageId G:groupName base64urlText`
+- `GROUP base64urlGroupName base64urlCommaSeparatedMembers`
+- `ACK serverMessageId`
+- `PING`
 
-```bash
-mvn test
-```
+The account and message commands are parsed only by the server. Never put passwords into GitHub issues, screenshots, or demo recordings.
 
-The Maven module tests JSON and custom binary protocol encoding/decoding. It is separate from the live server at present.
+## Chat UI refresh and message receipts
 
-## Architecture (current code, not target architecture)
+The refreshed interface uses a neutral playful gradient theme, removes the crescent/star login ornament and Arabic greeting, and includes an emoji picker beside the message composer. On laptops, use the emoji button or `Ctrl+E` (`Cmd+E` on Mac) to open the picker.
 
-| Area | Current implementation | Status |
-|---|---|---|
-| Network/link | Java `ServerSocket` listens on wildcard interface; server prints LAN IPv4s | Present; must verify on demo hotspot/devices |
-| Transport | Raw TCP sockets + per-client cached-thread-pool handler; WebSocket uses TCP socket | Present; live multi-client tests still needed |
-| Live app protocol A | Custom text commands, one command per TCP line | Present; actual multiline text is not preserved |
-| Live app protocol B | WebSocket handshake/frames with the same text commands | Present; browser/mobile demo needed; manual RFC handling should be tested carefully |
-| Student 2 codec module | JSON text and custom binary message formats, validator and JS codec | Present and unit/interoperability-tested; not connected to live server |
-| Reliability | In-memory pending queue + ACK, offline flush at login, client message-ID retry dedupe | Implemented in live router but limited to server uptime; client-side ACK/retry/dedupe needed |
-| Metrics | HTTP dashboard polls `/stats` once/sec; connection and message/byte counters | Present; verify on actual devices |
-| Student 4 database | SQLite users/messages/groups/history + duplicate ID constraint | Standalone only; not integrated, no password/auth registration flow |
-| Group chat | Database schema/helpers only | Not implemented in live server |
-| Student 3 UI | Not included | Out of scope for this ZIP review |
+For new messages, the sender sees:
+- `✓ Sent` after the server accepts and stores the message.
+- `✓✓ Delivered` after the recipient client receives and acknowledges it.
+- `✓✓ Read` after the recipient opens that conversation and sends a read receipt.
 
-## Student responsibilities (inferred from comments and folder structure)
-
-- Student 1: root Java server, network binding, sockets, connection handlers, routing and statistics.
-- Student 2: `src/main/java/protocol`, `web/protocol.js`, codec tests and protocol documentation.
-- Student 3: client UI / browser integration; absent by scope in this ZIP.
-- Student 4: `server/database` SQLite module and persistence/group data model.
-
-The final team must agree on one wire-message schema and integrate the server, protocol codecs, database and UI. Do not claim the standalone database or codec module is a live-server feature until that integration is completed and tested.
+Delivery/read receipts are persisted per recipient in SQLite's `message_receipts` table. The current group-chat display promotes a message to Delivered/Read when a member reports that state; it does not yet show per-member group receipt counts. Existing historical messages from before this update do not have receipt rows, so the three-state indicator is most reliable for messages sent after updating.
