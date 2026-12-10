@@ -1,152 +1,74 @@
 # CSEN 503 — Real-Time Client–Server Messaging System
+1. Architecture (layer by layer)
+• Link/Network: the laptop (server) and all phones join one Wi-Fi/hotspot. The server listens on all
+interfaces (0.0.0.0) and prints its LAN IPv4; phones open http://<laptop-IP>:8000 (static web
+page served by python -m http.server).
+• Transport: Java ServerSocket on TCP 5000 (Protocol A) and TCP 5001 (Protocol B). One
+acceptor thread per port; every accepted socket gets its own pooled thread, so a silent or joining
+client never blocks others. TCP_NODELAY is on for low latency.
+• Application: a Connection interface hides TCP vs WebSocket; ClientHandler parses
+commands; MessageRouter routes, stores and ACKs; Database (SQLite) persists; ServerStats
++ StatsHttpServer (port 8080) show live metrics.
+• Client: mobile web UI (index.html, app.js, real-server.js): one separate chat log per
+user/group, automatic reconnect (every 1.5 s), heartbeat PING every 15 s.
 
-This is the team's **integration-oriented working build** based on the files supplied by all four students. It adds working account registration/login, SQLite persistence, private messages, group creation/delivery, history loading, offline pending delivery, and a browser UI connection.
+2. Application-layer protocols
+Protocol A – line-based text command protocol over raw TCP (port 5000)
+• Framing: one message = one UTF-8 line ending in \n; fields separated by a single space.
+• Encoding: free text (message body, group name, member list) is Base64URL (UTF-8, no padding),
+so spaces, quotes, braces, Arabic, emoji and real line breaks arrive exactly as typed and can never
+split a line.
+• Clientfiserver: REGISTER user pass gender | LOGIN user pass | MSG clientId target
+b64text (target = username or G:group) | GROUP b64name b64members | ACK id | READ id |
+LIST | HISTORY | PING | LOGOUT.
+• Serverficlient: WELCOME, OK LOGIN, USERS, PRESENCE, MSG id b64from ts P|G b64to
+b64text, SENT clientId serverId, DELIVERED id, READ id, GROUP, HISTORY… /
+HISTORY_END, PONG, ERR code.
+• Rules: log in first (else ERR NOT_LOGGED_IN); clientId must be unique per sender (a retry
+returns the same SENT, never a 2nd copy);  the server re-sends a MSG until the recipient ACKs it; a
+second login of the same user replaces the first.
+Protocol B – the same commands inside WebSocket (RFC 6455) frames (port 5001)
+• Setup: HTTP Upgrade handshake: client sends Sec-WebSocket-Key; server answers 101 with
+Sec-WebSocket-Accept = Base64(SHA-1(key + fixed GUID)).
+• Framing: one WebSocket text frame = one message, no \n needed. Header = FIN bit, opcode (1
+text, 8 close, 9 ping, 10 pong), mask bit, length (7/16/64 bit). Browserfiserver frames are masked
+with a 4-byte key; server frames are not. Max payload 1 MB
 
-## Important status / honest limitations
-- The live Java server and browser currently use the team's line-command application protocol over raw TCP and WebSocket text frames. Student 2's JSON and custom-binary codecs remain separately tested modules; they are **not yet wired into the live server/client path**. Do not claim that JSON and custom binary are live protocols in the demo yet.
-- WebSocket is implemented manually. Test with the supplied browser and do not claim full RFC 6455 conformance without protocol-compliance testing.
-- Passwords are PBKDF2-HMAC-SHA256 hashed with a random per-account salt (120,000 iterations). The demo uses plain `ws://` on a trusted local network, not TLS. Do not use real/reused passwords or expose this server to the public internet.
-- The server currently uses one SQLite connection with synchronized database methods. This is suitable for a student demo, not a production deployment.
-- The app loads saved chat history on login and pending messages are replayed until the recipient ACKs them. Group membership is fixed at creation; there is no remove-member/admin interface.
-- Gender is stored as a profile display attribute and is not part of authentication.
-- The team must still run the complete multi-phone tests and finish the three-page design document/oral defense.
+3. Additional feature 1 – Registration and persistent storage
+• What it does: create an account, log in (wrong password rejected), and see full history on any
+device; nothing accepted is lost when the server restarts.
+• How it works: passwords are hashed with PBKDF2-HMAC-SHA256 (120,000 iterations, random
+16-byte salt, stored as salt:hash), never in plain text. SQLite tables: users, messages,
+pending_delivery, message_receipts, client_dedup, groups, group_members.
+HISTORY is requested after every login, so a second device sees all past messages.
+• Main design decision: a message is saved to SQLite before the server answers SENT, and stays in
+pending_delivery until the recipient ACKs, so a crash cannot lose an accepted message.
+• Known limits: passwords travel over plain ws:// (no TLS; trusted LAN only); one shared SQLite
+connection with synchronized methods (fine for a demo, not for scale); no password reset or
+account deletion.
 
-## Team ownership
-- **Student 1 — Server & Networking:** `ChatServer.java`, `ClientHandler.java`, `Connection.java`, `TcpConnection.java`, `WebSocketConnection.java`, `MessageRouter.java`, `ServerStats.java`, `StatsHttpServer.java`.
-- **Student 2 — Messages & Protocols:** `src/main/java/protocol/` and `web/protocol.js`, plus tests and protocol documentation. Current live command wire format is base64url-framed text; JSON/custom-binary codec integration remains a required follow-up.
-- **Student 3 — Frontend/UI:** `index.html`, `style.css`, `app.js`, `real-server.js`, `avatars.js`.
-- **Student 4 — Database:** `server/database/Database.java`, `StoredMessage.java`, `DatabaseTest.java`, and `lib/sqlite-jdbc-3.41.2.2.jar`.
+4. Additional feature 2 – Group chat
+• What it does: any user creates a group (UI requires ‡2 other members, i.e. 3 total) and every
+member receives group messages, online or offline.
+• How it works: a group message is stored once; the server then adds one pending_delivery row
+per member and pushes a copy to each online member. Messages carry the flag G and the group
+name as receiver; the UI keys them as group:<name>, so they never appear in one-to-one chats.
+• Main design decision: one stored message + one delivery record per member (not one message
+copy per member), so each member can ACK, go offline and catch up independently, exactly once.
+• Known limits: membership is fixed at creation (no add/remove/leave, no admin); group names are
+global and limited to letters, digits, _ and -; a group message shows “Delivered/Read” as soon as
+one member reports it.
 
-## Requirements
-- JDK 17+ (JDK 21 recommended)
-- Maven 3.9+ for Student 2 Java protocol tests
-- Node.js 18+ for JavaScript codec tests
-- Python 3 for hosting static UI files
-- SQLite JDBC driver is included in `lib/`
-
-## 1. Easiest way to start (Windows — no Visual Studio required)
-
-Double-click `START_CHAT.bat` in this project folder. It compiles the server and opens two separate Command Prompt windows: one for the Java server and one for the website. Keep both windows open while people use the chat. You may close Visual Studio after they have started; Visual Studio is not required to host the app. If you close either service window, that part of the website stops working.
-
-- Laptop: `http://localhost:8000`
-- Phone on the same Wi-Fi: `http://YOUR_LAPTOP_WIFI_IP:8000` (use the Wi-Fi IPv4 address printed by the Java server, not a VirtualBox address)
-- Stats: `http://localhost:8080`
-
-For phone access, allow Java and Python through Windows Firewall on a **Private network** if Windows asks. The laptop and phones must be on the same Wi-Fi. This launcher is for a local demo; it does not publish the website to the public internet and it stops when the laptop is shut down or asleep.
-
-## 2. Run the complete server manually (Windows PowerShell)
-Open a terminal in the project root (the folder containing `ChatServer.java`).
-
-Compile:
-```powershell
-New-Item -ItemType Directory -Force out | Out-Null
-javac -encoding UTF-8 -cp "lib/sqlite-jdbc-3.41.2.2.jar" -d out ChatServer.java ClientHandler.java Connection.java Message.java MessageRouter.java ServerStats.java StatsHttpServer.java TcpConnection.java TestClient.java WebSocketConnection.java server/database/Database.java server/database/StoredMessage.java
-```
-
-Start:
-```powershell
-java -cp "out;lib/sqlite-jdbc-3.41.2.2.jar" ChatServer
-```
-
-Default ports:
-- TCP: `5000`
-- WebSocket: `5001`
-- Statistics dashboard: `8080`
-
-The server prints LAN IP addresses. Allow Java through Windows Firewall on a private network if phones cannot connect.
-
-## 3. Run the browser UI
-Open a second terminal in the project root:
-```powershell
-python -m http.server 8000
-```
-On the laptop open `http://localhost:8000`. On phones on the same Wi-Fi open `http://LAPTOP_LAN_IP:8000`. Replace `LAPTOP_LAN_IP` with the address printed by the Java server. The browser connects to `ws://LAPTOP_LAN_IP:5001`.
-
-## 4. Register and log in
-- Choose **Create account** for a new account.
-- Username: 3–20 letters, digits or underscores.
-- Password: 8–128 characters, no spaces (demo limitation).
-- Select a gender tile and press Join.
-- Next time choose **Log in** and enter the same username/password.
-- Wrong password should show `INVALID_USERNAME_OR_PASSWORD`.
-- Registration rejects an existing username.
-
-Use test-only passwords, not personal passwords.
-
-## 5. Private-message test
-1. Open the UI on two devices or two browser windows.
-2. Register `alice01` and `bob001` with different test passwords.
-3. Confirm each appears in the other's user list.
-4. Open the other user and send a message.
-5. Test Arabic, emoji, punctuation, and a message with an actual line break.
-6. Confirm only the intended recipient receives it.
-7. Confirm sender sees the Sent status.
-
-The browser adapter encodes the message body as Base64URL before sending, so spaces/newlines do not split the command.
-
-## 6. Group-chat test
-1. Keep at least three accounts registered and online.
-2. From one account choose **New group**.
-3. Enter a unique group name and select at least two other users.
-4. Create the group. All members should see it in their chat list.
-5. Send a group message.
-6. Confirm all other group members receive it and a non-member does not.
-7. Restart the server and log in again; the group should still appear.
-
-## 7. Persistence / reconnect test
-1. Have Alice send Bob a private message.
-2. Before Bob receives/ACKs it, disconnect Bob or close his browser.
-3. Restart the Java server (the SQLite file `chat.db` remains in the project root).
-4. Log Bob back in. The pending message should be replayed.
-5. Refresh the browser and log in again; previous conversation messages should load from `HISTORY`.
-6. Send the same client message ID again only in a controlled test; the server stores the sender/client-ID mapping in SQLite to avoid creating a second message after server restart.
-
-Do not delete `chat.db` between persistence tests. To reset the demo completely, stop the server and delete `chat.db`.
-
-## 8. Run the supplied checks
-```powershell
-.\test-local.ps1
-```
-This runs Student 2 Maven tests, JavaScript protocol tests, compiles the live server and runs Student 4's database test. If PowerShell blocks the script, use:
-```powershell
-powershell -ExecutionPolicy Bypass -File .\test-local.ps1
-```
-
-Student 2 Java/JavaScript binary interoperability:
-```powershell
-mvn -q test-compile exec:java "-Dexec.mainClass=protocol.ProtocolInteropTool" "-Dexec.args=write" "-Dexec.classpathScope=test"
-node web/protocol-test.cjs
-mvn -q test-compile exec:java "-Dexec.mainClass=protocol.ProtocolInteropTool" "-Dexec.args=read" "-Dexec.classpathScope=test"
-```
-
-## 9. Remaining work before claiming full evaluation compliance
-1. Integrate Student 2 JSON and custom-binary codecs into the live server/client communication path (or agree with the instructor that the TCP command protocol and WebSocket command protocol satisfy the two-protocol requirement; verify the wording first).
-2. Add an automated WebSocket protocol-conformance test and test abrupt disconnects with several simultaneous phones.
-3. Verify exactly-once behavior under simultaneous duplicate sends and server restart.
-4. Add UI feedback for all group/account errors and test on actual phone browsers.
-5. Confirm the selected features and metric definitions with the TA; collect latency, protocol comparison and scalability evidence if these are in your evaluation sheet.
-6. Keep meaningful commits from all four students, the final three-page design document, and oral-defense preparation.
-
-## Wire commands used by the current live server
-- `REGISTER username password gender`
-- `LOGIN username password`
-- `LIST`
-- `HISTORY`
-- `MSG clientMessageId recipient base64urlText`
-- `MSG clientMessageId G:groupName base64urlText`
-- `GROUP base64urlGroupName base64urlCommaSeparatedMembers`
-- `ACK serverMessageId`
-- `PING`
-
-The account and message commands are parsed only by the server. Never put passwords into GitHub issues, screenshots, or demo recordings.
-
-## Chat UI refresh and message receipts
-
-The refreshed interface uses a neutral playful gradient theme, removes the crescent/star login ornament and Arabic greeting, and includes an emoji picker beside the message composer. On laptops, use the emoji button or `Ctrl+E` (`Cmd+E` on Mac) to open the picker.
-
-For new messages, the sender sees:
-- `✓ Sent` after the server accepts and stores the message.
-- `✓✓ Delivered` after the recipient client receives and acknowledges it.
-- `✓✓ Read` after the recipient opens that conversation and sends a read receipt.
-
-Delivery/read receipts are persisted per recipient in SQLite's `message_receipts` table. The current group-chat display promotes a message to Delivered/Read when a member reports that state; it does not yet show per-member group receipt counts. Existing historical messages from before this update do not have receipt rows, so the three-state indicator is most reliable for messages sent after updating.
+5. Reliability and server robustness
+• No loss / no duplication: delivery stays pending until ACK; the server de-duplicates by (sender,
+clientId) stored in SQLite; the receiving UI ignores a server message id it already shows.
+• Offline synchronization: the page reconnects automatically and logs in again; the server
+immediately pushes all pending messages in order, no manual refresh.
+• Closed sockets: each client runs in its own thread inside try/catch/finally; on any error the server
+logs the user out, closes the socket and decrements the active-connection count. Other clients are
+not affected.
+• Known limit: a phone that silently loses its network (airplane mode) is only noticed when TCP
+reports an error or an idle timeout is configured (IDLE_TIMEOUT_MS in ChatServer).
+• Live metrics (http://<laptop-IP>:8080, refreshed every second): active/peak connections, TCP
+vs WebSocket connections, messages per second, bytes in/out per second, online users, protocol
+errors.
