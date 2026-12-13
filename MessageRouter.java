@@ -20,7 +20,7 @@ final class MessageRouter {
     MessageRouter(ServerStats stats,Database db){this.stats=stats;this.db=db;try{for(String u:db.allUsers())users.put(u,new UserState(u));}catch(Exception e){throw new RuntimeException(e);}}
     void login(ClientHandler h,String name) {
         UserState u=users.computeIfAbsent(name,UserState::new); ClientHandler old;
-        synchronized(u){old=u.session;u.session=h;h.username=name;h.send("OK LOGIN "+name);sendUsers(h);
+        synchronized(u){old=u.session;u.session=h;h.username=name;h.send("OK LOGIN "+name);
             try {
                 for(String g:db.getGroupsOf(name)) h.send("GROUP "+b64(g)+" "+b64(String.join(",",db.getGroupMembers(g))));
                 for(StoredMessage m:db.getPending(name)) {
@@ -28,6 +28,9 @@ final class MessageRouter {
                 }
             }catch(Exception e){h.send("ERR DATABASE_HISTORY_FAILED");}
         }
+        // Sent AFTER releasing this user's lock: userList() locks every user, and doing that while
+        // holding our own lock deadlocked the server when two users logged in at the same moment.
+        sendUsers(h);
         if(old!=null&&old!=h)old.kick("replaced by another login");
         broadcast("PRESENCE "+b64(name)+" online",name);
     }

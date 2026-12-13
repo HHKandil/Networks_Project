@@ -12,7 +12,8 @@ const server = (() => {
   const flush=()=>{for(const [id,m] of outbox)raw(`MSG ${id} ${m.target} ${enc(m.text)}`);};
   function handle(line){
     const p=line.split(' ');
-    if(p[0]==='OK'&&p[1]==='LOGIN'){loggedIn=true;emit({type:'authOk'});emit({type:'status',online:true});raw('LIST');raw('HISTORY');flush();}
+    // After the first successful login, every reconnect must LOGIN (sending REGISTER again would fail with USERNAME_TAKEN)
+    if(p[0]==='OK'&&p[1]==='LOGIN'){loggedIn=true;auth.mode='LOGIN';emit({type:'authOk'});emit({type:'status',online:true});raw('LIST');raw('HISTORY');flush();}
     else if(p[0]==='USERS'){
       users.clear();(p[1]||'').split(',').filter(Boolean).forEach(x=>{const a=x.split(':');const name=dec(a[0]);if(name!==me)users.set(name,{name,online:a[1]==='online',gender:a[2]||'m'});});
       emit({type:'users',users:[...users.values()]});
