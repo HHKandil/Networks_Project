@@ -67,6 +67,9 @@ function open(key) {
 // Store a message once, in the log of its own chat
 function addMessage(message) {
   if (byId.has(message.id)) return;   // already shown
+  // My own message may already be shown under the phone's local id; the server's copy
+  // (from HISTORY after a reconnect) has the same serverId, so don't show it twice.
+  if (message.serverId && [...byId.values()].some((m) => m.serverId === message.serverId)) return;
   byId.set(message.id, message);
   if (!logs.has(message.chat)) logs.set(message.chat, []);
   logs.get(message.chat).push(message);
@@ -95,6 +98,14 @@ function onEvent(event) {
   }
   if (event.type === 'failed') alert(event.text);
   if (event.type === 'ack' && byId.has(event.id)) {
+    // If the server's copy of this message arrived (via HISTORY) before SENT, remove that copy
+    // so only the original bubble stays.
+    const copy = byId.get('s' + event.serverId);
+    if (copy) {
+      byId.delete(copy.id);
+      const list = logs.get(copy.chat);
+      if (list && list.includes(copy)) list.splice(list.indexOf(copy), 1);
+    }
     byId.get(event.id).sent = true; byId.get(event.id).serverId = event.serverId; byId.get(event.id).status = receiptByServerId.get(event.serverId) || 'sent';
     if (byId.get(event.id).chat === openChat) renderMessages();
   }

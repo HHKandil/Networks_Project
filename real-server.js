@@ -25,7 +25,8 @@ const server = (() => {
       const id=p[1],from=dec(p[2]),time=Number(p[3]),isGroup=p[4]==='G',target=dec(p[5]),text=dec(p[6]);
       if(p[0]==='MSG') raw(`ACK ${id}`);
       const chat=(isGroup?'group:': 'user:')+(isGroup?target:(from===me?target:from));
-      emit({type:'message',id:'s'+id,serverId:id,chat,from,text,time});
+      // sent:true -> anything that came from the server is already stored there, so never show "Sending..."
+      emit({type:'message',id:'s'+id,serverId:id,chat,from,text,time,sent:true});
     } else if(p[0]==='SENT'){outbox.delete(p[1]);localToServer.set(p[2],p[1]);emit({type:'ack',id:p[1],serverId:p[2]});}
     else if(p[0]==='DELIVERED'){emit({type:'receipt',id:p[1],status:'delivered'});}
     else if(p[0]==='READ'){emit({type:'receipt',id:p[1],status:'read'});}
