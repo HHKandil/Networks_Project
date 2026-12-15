@@ -16,6 +16,17 @@ final class ServerStats {
     final AtomicLong bytesIn = new AtomicLong();
     final AtomicLong bytesOut = new AtomicLong();
     final AtomicLong protocolErrors = new AtomicLong();
+    private final java.util.concurrent.ConcurrentLinkedDeque<String> lastErrors = new java.util.concurrent.ConcurrentLinkedDeque<>();
+
+    /** Counts a rejected request and remembers the last few (shown on the dashboard and printed in the terminal). */
+    void recordError(String user, String address, String error) {
+        protocolErrors.incrementAndGet();
+        String code = error.split(" ")[0];
+        String entry = java.time.LocalTime.now().withNano(0) + "  " + (user == null ? "(not logged in)" : user) + "  " + code + "  [" + address + "]";
+        lastErrors.addFirst(entry);
+        while (lastErrors.size() > 8) lastErrors.removeLast();
+        System.out.println("[PROTOCOL ERROR] " + entry);
+    }
 
     // rates, refreshed by sample() once per second
     private volatile double msgPerSec, bytesInPerSec, bytesOutPerSec;
@@ -54,18 +65,23 @@ final class ServerStats {
             if (names.length() > 0) names.append(',');
             names.append('"').append(n).append('"');
         }
+        StringBuilder errs = new StringBuilder();
+        for (String e : lastErrors) {
+            if (errs.length() > 0) errs.append(',');
+            errs.append('"').append(e.replace("\\", "\\\\").replace("\"", "'")).append('"');
+        }
         return String.format(Locale.ROOT,
                 "{\"uptimeSeconds\":%d,\"activeConnections\":%d,\"peakConnections\":%d,\"totalConnections\":%d,"
                         + "\"tcpConnections\":%d,\"webSocketConnections\":%d,"
                         + "\"onlineUsers\":%d,\"registeredUsers\":%d,\"pendingMessages\":%d,"
                         + "\"messagesReceived\":%d,\"messagesDelivered\":%d,\"messagesPerSecond\":%.2f,"
                         + "\"bytesIn\":%d,\"bytesOut\":%d,\"bytesInPerSecond\":%.1f,\"bytesOutPerSecond\":%.1f,"
-                        + "\"protocolErrors\":%d,\"online\":[%s]}",
+                        + "\"protocolErrors\":%d,\"online\":[%s],\"lastErrors\":[%s]}",
                 (System.currentTimeMillis() - startTime) / 1000, activeConnections.get(), peakConnections.get(),
                 totalConnections.get(), tcpConnections.get(), webSocketConnections.get(),
                 r.onlineCount(), r.registeredCount(), r.pendingTotal(),
                 messagesReceived.get(), messagesDelivered.get(), msgPerSec,
                 bytesIn.get(), bytesOut.get(), bytesInPerSec, bytesOutPerSec,
-                protocolErrors.get(), names);
+                protocolErrors.get(), names, errs);
     }
 }

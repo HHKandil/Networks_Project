@@ -25,6 +25,7 @@ final class MessageRouter {
                 for(String g:db.getGroupsOf(name)) h.send("GROUP "+b64(g)+" "+b64(String.join(",",db.getGroupMembers(g))));
                 for(StoredMessage m:db.getPending(name)) {
                     h.send(wire(m.id,m.sender,m.receiver,m.isGroup,m.timestamp,m.content));
+                    stats.messagesDelivered.incrementAndGet();   // offline message handed over at login
                 }
             }catch(Exception e){h.send("ERR DATABASE_HISTORY_FAILED");}
         }
@@ -84,5 +85,5 @@ final class MessageRouter {
     java.util.List<String> onlineNames(){java.util.List<String>a=new java.util.ArrayList<>();for(UserState u:users.values())synchronized(u){if(u.session!=null)a.add(u.name);}java.util.Collections.sort(a);return a;}
     int onlineCount(){return onlineNames().size();}
     int registeredCount(){return users.size();}
-    int pendingTotal(){return 0;}
+    int pendingTotal(){try{return db.countPending();}catch(Exception e){return -1;}}
 }

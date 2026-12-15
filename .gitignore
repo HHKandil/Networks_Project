@@ -10,3 +10,5 @@ test.db
 .DS_Store
 Thumbs.db
 .vscode/
+bench.db
+*.db

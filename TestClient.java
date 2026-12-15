@@ -28,6 +28,13 @@ public class TestClient {
             reader.setDaemon(true);
             reader.start();
 
+            // The server drops clients that are silent for 60 s, so keep the connection alive like the web page does.
+            Thread pinger = new Thread(() -> {
+                try { while (true) { Thread.sleep(15000); out.println("PING"); } } catch (InterruptedException ignored) { }
+            });
+            pinger.setDaemon(true);
+            pinger.start();
+
             BufferedReader keyboard = new BufferedReader(new InputStreamReader(System.in));
             String typed;
             while ((typed = keyboard.readLine()) != null) out.println(typed);

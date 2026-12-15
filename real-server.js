@@ -8,6 +8,7 @@ const server = (() => {
   const url=`ws://${host}:5001`;
   const enc=s=>{const b=btoa(unescape(encodeURIComponent(s)));return b.replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');};
   const dec=s=>decodeURIComponent(escape(atob(s.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(s.length/4)*4,'='))));
+  const friendly=m=>({INVALID_USERNAME_OR_PASSWORD:'Wrong username or password.',USERNAME_TAKEN:'That username is already taken.'}[m]||m);
   const raw=s=>{if(ws&&ws.readyState===WebSocket.OPEN)ws.send(s);};
   const flush=()=>{for(const [id,m] of outbox)raw(`MSG ${id} ${m.target} ${enc(m.text)}`);};
   function handle(line){
@@ -31,14 +32,20 @@ const server = (() => {
     } else if(p[0]==='SENT'){outbox.delete(p[1]);localToServer.set(p[2],p[1]);emit({type:'ack',id:p[1],serverId:p[2]});}
     else if(p[0]==='DELIVERED'){emit({type:'receipt',id:p[1],status:'delivered'});}
     else if(p[0]==='READ'){emit({type:'receipt',id:p[1],status:'read'});}
+    else if(p[0]==='ERR'&&p[1]==='REPLACED'){
+      // The same account logged in on another device. Do NOT auto-reconnect, or the two devices would kick each other forever.
+      stopped=true;emit({type:'loginError',text:'You were signed out because this account logged in on another device.'});
+    }
     else if(p[0]==='ERR'){
       const msg=p.slice(1).join(' ');
-      if(!loggedIn){stopped=true;emit({type:'loginError',text:msg});}
+      if(!loggedIn){stopped=true;emit({type:'loginError',text:friendly(msg)});}
       else emit({type:'failed',text:msg});
     }
   }
   function open(){
-    clearTimeout(timer);loggedIn=false;ws=new WebSocket(url);
+    clearTimeout(timer);loggedIn=false;
+    if(ws){ws.onclose=null;ws.onerror=null;try{ws.close();}catch(e){}}   // never leave an old socket open
+    ws=new WebSocket(url);
     ws.onopen=()=>{const command=auth.mode==='REGISTER'?'REGISTER':'LOGIN';raw(`${command} ${me} ${auth.password} ${auth.gender}`);};
     ws.onmessage=e=>handle(String(e.data));
     ws.onclose=()=>{loggedIn=false;clearInterval(heartbeat);if(stopped)return;emit({type:'status',online:false});timer=setTimeout(open,1500);};

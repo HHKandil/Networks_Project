@@ -73,7 +73,7 @@ final class ClientHandler implements Runnable {
         byte[] hash=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
         return Base64.getEncoder().encodeToString(salt)+":"+Base64.getEncoder().encodeToString(hash);
     }
-    private boolean error(String s){stats.protocolErrors.incrementAndGet();send("ERR "+s);return true;}
+    private boolean error(String s){stats.recordError(username,conn.remoteAddress(),s);send("ERR "+s);return true;}
     boolean send(String s){try{conn.send(s);stats.bytesOut.addAndGet(s.getBytes(StandardCharsets.UTF_8).length);return true;}catch(IOException e){conn.close();return false;}}
     void kick(String why){send("ERR REPLACED "+why);conn.close();}
 }

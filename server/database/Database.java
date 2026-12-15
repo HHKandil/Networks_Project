@@ -125,6 +125,9 @@ public class Database implements AutoCloseable {
     public synchronized List<String> getGroupsOf(String user) throws SQLException {
         List<String>a=new ArrayList<>();try(PreparedStatement p=conn.prepareStatement("SELECT group_name FROM group_members WHERE username=? ORDER BY group_name")){p.setString(1,user);try(ResultSet r=p.executeQuery()){while(r.next())a.add(r.getString(1));}}return a;
     }
+    public synchronized int countPending() throws SQLException {
+        try(Statement s=conn.createStatement();ResultSet r=s.executeQuery("SELECT COUNT(*) FROM pending_delivery")){return r.next()?r.getInt(1):0;}
+    }
     public synchronized boolean isMember(String group,String user) throws SQLException {return getGroupMembers(group).contains(user);}
     public synchronized List<StoredMessage> getHistory(String username) throws SQLException {
         List<StoredMessage> a=new ArrayList<>();

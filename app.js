@@ -10,6 +10,7 @@ const unread = new Map();   // chat key -> count
 const byId = new Map();     // message id -> message (blocks duplicates)
 const receiptByServerId = new Map(); // receipts can arrive just before the sender's SENT response
 let openChat = null;        // "user:Name", "group:Name" or null
+let signedIn = false;       // true after the first successful login (reconnects must not change the screen)
 
 // Show one screen and hide the others
 function show(screen) {
@@ -64,6 +65,14 @@ function open(key) {
   for (const m of logs.get(key) || []) if (m.from !== me && m.serverId) server.markRead(m.serverId);
 }
 
+// Chat order = the order the SERVER accepted the messages (its ids only ever increase).
+// Without this, messages replayed after a reconnect (offline ones first, then the history) showed up scrambled.
+// Messages that are still "Sending..." have no server id yet and stay at the end.
+function sortLog(list) {
+  const key = (m) => (m.serverId ? Number(m.serverId) : Infinity);
+  list.sort((a, b) => key(a) - key(b));   // Array.sort is stable, so unsent messages keep their typing order
+}
+
 // Store a message once, in the log of its own chat
 function addMessage(message) {
   if (byId.has(message.id)) return;   // already shown
@@ -73,6 +82,7 @@ function addMessage(message) {
   byId.set(message.id, message);
   if (!logs.has(message.chat)) logs.set(message.chat, []);
   logs.get(message.chat).push(message);
+  sortLog(logs.get(message.chat));
 
   if (message.chat === openChat) { renderMessages(); if (message.from !== me && message.serverId) server.markRead(message.serverId); }
   else if (message.from !== me) {
@@ -87,12 +97,18 @@ function onEvent(event) {
   if (event.type === 'group') { groups.set(event.name, event.members); renderList(); }
   if (event.type === 'message') addMessage(event);
   if (event.type === 'receipt') { receiptByServerId.set(event.id, event.status); for (const list of logs.values()) for (const m of list) if (m.serverId === event.id || m.id === event.id) m.status = event.status; if (openChat) renderMessages(); }
-  if (event.type === 'authOk') { $('me').textContent = me; $('me-avatar').replaceChildren(avatar(myGender, 34)); show('home'); $('new-group').style.visibility = 'visible'; }
+  if (event.type === 'authOk') {
+    $('me').textContent = me; $('me-avatar').replaceChildren(avatar(myGender, 34)); $('new-group').style.visibility = 'visible';
+    // After a reconnect the user stays in the screen they were in (e.g. an open chat).
+    if (!signedIn) show('home');
+    signedIn = true;
+  }
   if (event.type === 'status') {
     $('conn').textContent = event.online ? '' : 'Reconnecting...';
     $('conn2').textContent = event.online ? '' : 'Reconnecting...';
   }
   if (event.type === 'loginError' || event.type === 'fatal') {
+    signedIn = false; openChat = null;
     show('login');
     $('login-error').textContent = event.text;
   }
@@ -106,7 +122,7 @@ function onEvent(event) {
       const list = logs.get(copy.chat);
       if (list && list.includes(copy)) list.splice(list.indexOf(copy), 1);
     }
-    byId.get(event.id).sent = true; byId.get(event.id).serverId = event.serverId; byId.get(event.id).status = receiptByServerId.get(event.serverId) || 'sent';
+    byId.get(event.id).sent = true; byId.get(event.id).serverId = event.serverId; sortLog(logs.get(byId.get(event.id).chat)); byId.get(event.id).status = receiptByServerId.get(event.serverId) || 'sent';
     if (byId.get(event.id).chat === openChat) renderMessages();
   }
 }
@@ -117,6 +133,8 @@ $('login-form').onsubmit = (e) => {
   const password = $('password').value;
   myGender = document.querySelector('input[name=gender]:checked').value;
   if (!me || password.length < 8) return;
+  if (/\s/.test(password)) { $('login-error').textContent = 'The password must not contain spaces.'; return; }
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(me)) { $('login-error').textContent = 'Username: 3-20 letters, digits or _ only.'; return; }
   $('login-error').textContent = 'Connecting...';
   server.connect(me, password, myGender, $('auth-mode').value, onEvent);
 };
