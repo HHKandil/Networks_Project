@@ -19,6 +19,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * (sender and receiver run in this one program, so they share one clock).
  * It does this once over raw TCP (port 5000) and once over WebSocket (port 5001).
  *
+ * Extra comparison for the additional feature (group chat):
+ *   java -cp out;lib\sqlite-jdbc-3.41.2.2.jar Benchmark <server-ip> 50 group
+ * measures a private message (1 sender -> 1 receiver) against a group message
+ * (1 sender -> 2 receivers; latency = until BOTH members have it), over TCP and over WebSocket.
+ *
  * IMPORTANT: it creates accounts named bench_*. Run it against a SEPARATE database so your demo
  * accounts are not polluted:   java -Dchat.db=bench.db -cp ... ChatServer     (then run this tool)
  */
@@ -114,7 +119,50 @@ public class Benchmark {
         return res;
     }
 
+    /** Group chat: 1 sender, 2 members. Latency = time until the slower of the two members received the message. */
+    static Result runGroup(String host, boolean ws, int msgs) throws Exception {
+        String tag = Long.toString(System.nanoTime() % 100000, 36);
+        Client s = login(host, ws, "bench_gs_" + tag), r1 = login(host, ws, "bench_g1_" + tag), r2 = login(host, ws, "bench_g2_" + tag);
+        String group = "bg" + tag;
+        s.send("GROUP " + b64(group) + " " + b64(r1.name + "," + r2.name));
+        s.await("GROUP ", 5000);
+        Result res = new Result(); res.clients = 3;
+        long t0 = System.nanoTime();
+        try {
+            for (int m = 0; m < msgs; m++) {
+                long a = System.nanoTime();
+                s.send("MSG id" + m + " G:" + group + " " + b64("benchmark group message number " + m));
+                String g1 = r1.await("MSG ", 5000), g2 = r2.await("MSG ", 5000);
+                res.ms.add((System.nanoTime() - a) / 1e6);
+                r1.send("ACK " + g1.split(" ")[1]); r2.send("ACK " + g2.split(" ")[1]);
+                s.await("SENT", 5000);
+            }
+        } catch (Exception e) { System.out.println("  [!] " + e); }
+        res.seconds = (System.nanoTime() - t0) / 1e9;
+        s.wire.close(); r1.wire.close(); r2.wire.close();
+        return res;
+    }
+
+    static void printRow(String label, Result r) {
+        List<Double> v = new ArrayList<>(r.ms); Collections.sort(v);
+        if (v.isEmpty()) { System.out.println(label + ": no results"); return; }
+        double avg = v.stream().mapToDouble(Double::doubleValue).average().orElse(0);
+        System.out.printf(Locale.ROOT, "%-26s %-7d %8.2f %8.2f %8.2f %8.2f %8.2f%n", label, v.size(), avg, v.get(v.size() / 2),
+                v.get((int) Math.min(v.size() - 1, Math.ceil(v.size() * 0.95) - 1)), v.get(0), v.get(v.size() - 1));
+    }
+
+    static void groupComparison(String host, int msgs) throws Exception {
+        System.out.println("Group vs private, " + msgs + " messages each (latency = until every recipient has it)");
+        System.out.printf("%-26s %-7s %8s %8s %8s %8s %8s%n", "case", "msgs", "avg ms", "median", "p95", "min", "max");
+        for (boolean ws : new boolean[]{false, true}) {
+            String p = ws ? "WebSocket" : "TCP";
+            printRow(p + " private (1 receiver)", run(host, ws, 1, msgs));
+            printRow(p + " group (2 receivers)", runGroup(host, ws, msgs));
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args.length > 2 && args[2].equalsIgnoreCase("group")) { groupComparison(args.length > 0 ? args[0] : "localhost", args.length > 1 ? Integer.parseInt(args[1]) : 50); System.exit(0); }
         String host = args.length > 0 ? args[0] : "localhost";
         int msgs = args.length > 1 ? Integer.parseInt(args[1]) : 50;
         String[] pairList = (args.length > 2 ? args[2] : "1,5,20").split(",");
